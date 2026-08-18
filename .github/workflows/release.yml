@@ -29,10 +29,10 @@ jobs:
             runner: ubuntu-latest
           - goos: darwin
             goarch: amd64
-            runner: macos-13
+            runner: ubuntu-latest
           - goos: darwin
             goarch: arm64
-            runner: macos-14
+            runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
