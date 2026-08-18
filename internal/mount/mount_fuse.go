@@ -33,9 +33,10 @@ type plagueState struct {
 
 type plagueFile struct {
 	fs.FileHandle
-	writer fs.FileWriter
-	path   string
-	state  *plagueState
+	writer      fs.FileWriter
+	path        string
+	state       *plagueState
+	interceptor *intercept.Writer
 }
 
 func (f *plagueFile) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
@@ -63,27 +64,32 @@ func (f *plagueFile) Setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.
 }
 
 func (f *plagueFile) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
-	w := intercept.Writer{
-		Path:          f.path,
-		Allow:         f.state.filter.Allows,
-		InfectShebang: f.state.infectShebang,
+	written, err := f.interceptor.Write(data, off)
+	if err != nil {
+		return 0, fs.ToErrno(err)
+	}
+	return written, 0
+}
+
+func newPlagueFile(fh fs.FileHandle, writer fs.FileWriter, path string, state *plagueState) *plagueFile {
+	f := &plagueFile{FileHandle: fh, writer: writer, path: path, state: state}
+	f.interceptor = &intercept.Writer{
+		Path:          path,
+		Allow:         state.filter.Allows,
+		InfectShebang: state.infectShebang,
 		WriteBackend: func(data []byte, off int64) (uint32, error) {
-			written, errno := f.writer.Write(ctx, data, off)
+			written, errno := writer.Write(context.Background(), data, off)
 			if errno != 0 {
 				return 0, errno
 			}
 			return written, nil
 		},
 		OnConverted: func(lines int) {
-			f.state.files.Add(1)
-			f.state.lines.Add(uint64(lines))
+			state.files.Add(1)
+			state.lines.Add(uint64(lines))
 		},
 	}
-	written, err := w.Write(data, off)
-	if err != nil {
-		return 0, fs.ToErrno(err)
-	}
-	return written, 0
+	return f
 }
 
 func (n *plagueNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
@@ -95,7 +101,7 @@ func (n *plagueNode) Open(ctx context.Context, flags uint32) (fs.FileHandle, uin
 	if !ok {
 		return fh, fuseFlags, 0
 	}
-	return &plagueFile{FileHandle: fh, writer: w, path: n.EmbeddedInode().Path(nil), state: n.state}, fuseFlags, 0
+	return newPlagueFile(fh, w, n.EmbeddedInode().Path(nil), n.state), fuseFlags, 0
 }
 
 func (n *plagueNode) Create(ctx context.Context, name string, flags, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
@@ -108,7 +114,7 @@ func (n *plagueNode) Create(ctx context.Context, name string, flags, mode uint32
 		return inode, fh, fuseFlags, 0
 	}
 	path := filepath.Join(n.EmbeddedInode().Path(nil), name)
-	return inode, &plagueFile{FileHandle: fh, writer: w, path: path, state: n.state}, fuseFlags, 0
+	return inode, newPlagueFile(fh, w, path, n.state), fuseFlags, 0
 }
 
 func Run(path string, opts Options) error {

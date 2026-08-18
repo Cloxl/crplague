@@ -2,6 +2,7 @@ package intercept
 
 import (
 	"bytes"
+	"sync"
 
 	"crplague/internal/transform"
 )
@@ -14,25 +15,37 @@ type Writer struct {
 	WriteBackend  WriteFunc
 	InfectShebang bool
 	OnConverted   func(lines int)
+	mu            sync.Mutex
+	logicalEnd    int64
+	physicalEnd   int64
+	hasWrite      bool
 }
 
-func (w Writer) Write(data []byte, off int64) (uint32, error) {
-	if !w.Allow(w.Path) || !LooksText(data) {
-		return w.WriteBackend(data, off)
+func (w *Writer) Write(data []byte, off int64) (uint32, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	payload := data
+	lines := 0
+	if w.Allow(w.Path) && LooksText(data) {
+		keep := !w.InfectShebang && off == 0 && bytes.HasPrefix(data, []byte("#!"))
+		payload, lines = transform.LFToCRLF(data, keep)
 	}
-	keep := !w.InfectShebang && off == 0 && bytes.HasPrefix(data, []byte("#!"))
-	converted, lines := transform.LFToCRLF(data, keep)
-	if lines == 0 {
-		return w.WriteBackend(data, off)
+	backendOff := off
+	if w.hasWrite && off == w.logicalEnd {
+		backendOff = w.physicalEnd
 	}
-	written, err := w.WriteBackend(converted, off)
+	written, err := w.WriteBackend(payload, backendOff)
 	if err != nil {
 		return 0, err
 	}
-	if w.OnConverted != nil {
+	w.hasWrite = true
+	w.logicalEnd = off + int64(len(data))
+	w.physicalEnd = backendOff + int64(written)
+	if lines > 0 && w.OnConverted != nil {
 		w.OnConverted(lines)
 	}
-	if written == uint32(len(converted)) {
+	if lines > 0 && written == uint32(len(payload)) {
 		return uint32(len(data)), nil
 	}
 	return written, nil

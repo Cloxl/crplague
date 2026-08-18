@@ -86,3 +86,26 @@ func TestWriterReturnsBackendError(t *testing.T) {
 		t.Fatalf("Write() = %d, %v; lines = %d", written, err, *lines)
 	}
 }
+
+func TestWriterTracksExpandedOffset(t *testing.T) {
+	var stored []byte
+	backend := func(data []byte, off int64) (uint32, error) {
+		end := int(off) + len(data)
+		if end > len(stored) {
+			stored = append(stored, make([]byte, end-len(stored))...)
+		}
+		copy(stored[int(off):], data)
+		return uint32(len(data)), nil
+	}
+	w := Writer{Path: "note.txt", Allow: func(string) bool { return true }, WriteBackend: backend}
+
+	if _, err := w.Write([]byte("line1\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("line2\n"), 6); err != nil {
+		t.Fatal(err)
+	}
+	if string(stored) != "line1\r\nline2\r\n" {
+		t.Fatalf("stored = %q", stored)
+	}
+}
