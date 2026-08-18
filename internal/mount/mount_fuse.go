@@ -38,6 +38,30 @@ type plagueFile struct {
 	state  *plagueState
 }
 
+func (f *plagueFile) Read(ctx context.Context, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
+	return f.FileHandle.(fs.FileReader).Read(ctx, dest, off)
+}
+
+func (f *plagueFile) Release(ctx context.Context) syscall.Errno {
+	return f.FileHandle.(fs.FileReleaser).Release(ctx)
+}
+
+func (f *plagueFile) Flush(ctx context.Context) syscall.Errno {
+	return f.FileHandle.(fs.FileFlusher).Flush(ctx)
+}
+
+func (f *plagueFile) Fsync(ctx context.Context, flags uint32) syscall.Errno {
+	return f.FileHandle.(fs.FileFsyncer).Fsync(ctx, flags)
+}
+
+func (f *plagueFile) Getattr(ctx context.Context, out *fuse.AttrOut) syscall.Errno {
+	return f.FileHandle.(fs.FileGetattrer).Getattr(ctx, out)
+}
+
+func (f *plagueFile) Setattr(ctx context.Context, in *fuse.SetAttrIn, out *fuse.AttrOut) syscall.Errno {
+	return f.FileHandle.(fs.FileSetattrer).Setattr(ctx, in, out)
+}
+
 func (f *plagueFile) Write(ctx context.Context, data []byte, off int64) (uint32, syscall.Errno) {
 	w := intercept.Writer{
 		Path:          f.path,
